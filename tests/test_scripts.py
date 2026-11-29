@@ -1150,12 +1150,43 @@ def test_schedule_skips_duplicates_when_assigning(workdir, capsys):
 
 @pytest.mark.parametrize("duration,size,short", [
     ("PT45S", (1080, 1920), True), ("PT2M59S", None, True), ("PT3M1S", (1080, 1920), False),
-    ("PT30S", (1920, 1080), False), ("PT1H2M3S", None, False), ("P0D", None, True), ("", None, False)])
+    ("PT30S", (1920, 1080), False), ("PT1H2M3S", None, False), ("P0D", None, None), ("", None, None)])
 def test_looks_like_short(duration, size, short):
     item = {"contentDetails": {"duration": duration}, "fileDetails": {}}
     if size:
         item["fileDetails"]["videoStreams"] = [{"widthPixels": size[0], "heightPixels": size[1]}]
     assert yt.looks_like_short(item) is short
+
+
+def test_looks_like_short_unknown_while_processing():
+    # A long-form still processing: YouTube reports P0D and no dimensions.
+    item = {"contentDetails": {"duration": "P0D"}, "fileDetails": {},
+            "status": {"uploadStatus": "uploaded"}}
+    assert yt.looks_like_short(item) is None
+    # uploadStatus "uploaded" means processing even if a duration shows up.
+    item["contentDetails"]["duration"] = "PT45S"
+    assert yt.looks_like_short(item) is None
+    item["status"]["uploadStatus"] = "processed"
+    assert yt.looks_like_short(item) is True
+
+
+def test_processing_video_does_not_take_a_day():
+    sched = uploader.parse_schedule({"time": "07:15"})[0]
+    channel = [{"id": "P", "title": "Still processing", "isShort": None,
+                "publishAt": day_at(1).isoformat()}]
+    job = {"own_publish_at": False, "skip_schedule": False,
+           "body": {"snippet": {"title": "New"}, "status": {}}}
+    uploader.assign_slots([job], sched, channel, 15)
+    assert yt.local_date(job["body"]["status"]["publishAt"]) == day_at(1).date()
+
+
+def test_upcoming_marks_processing_video():
+    today = day_at(0).date()
+    channel = [{"id": "P", "title": "Railroad Days", "isShort": None,
+                "publishAt": day_at(1).isoformat()}]
+    text = "\n".join(upcoming.render(channel, 3, today, day_at(0) - datetime.timedelta(hours=1)))
+    assert "?" in text and "still processing" in text
+    assert "0 Shorts scheduled" in text and "3 open days" in text
 
 
 def test_looks_like_short_handles_rotation():

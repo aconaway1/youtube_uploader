@@ -57,12 +57,14 @@ def render(channel, days, today=None, now=None, skip=None):
             continue
         for n, (when, v, published) in enumerate(entries):
             scheduled += bool(v.get("isShort")) and not published
-            kind = "Short" if v.get("isShort") else "Video"
+            kind = {True: "Short", False: "Video"}.get(v.get("isShort"), "?")
             time = yt._as_datetime(when).astimezone().strftime("%I:%M %p").lstrip("0")
             state = "published" if published else "scheduled"
             prefix = label if n == 0 else " " * width
             lines.append(f"  {prefix}  {time:>8}  {kind:5}  {state:9}  \"{v['title']}\"  "
-                         f"https://youtu.be/{v['id']}")
+                         f"https://youtu.be/{v['id']}"
+                         + ("   (still processing: Short or Video not known yet)"
+                            if v.get("isShort") is None else ""))
         if is_skip:
             skipped += 1
             lines[-1] += "   (skip day)"

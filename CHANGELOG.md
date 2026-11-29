@@ -9,6 +9,10 @@
 ### Fixed
 - The channel's video list could include the same video twice (the uploads list repeats some
   videos while paging). That inflated the video count and could double-list scheduled videos.
+- A video still processing on YouTube (which reports its length as 0 until it's done) was
+  counted as a Short, so a freshly uploaded long-form could take a Short's day. Its type is now
+  "unknown" until processing finishes: `upcoming.py` shows it as `?` with a note, and the
+  scheduler doesn't treat its day as taken.
 
 ## v0.4 (2026-11-22)
 

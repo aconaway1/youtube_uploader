@@ -474,9 +474,16 @@ SHORT_MAX_SECONDS = 180
 
 def looks_like_short(item):
     """A video resource (with contentDetails and fileDetails) that YouTube would treat as a Short:
-    3 minutes or less and taller than wide. If the dimensions aren't known, length decides."""
+    3 minutes or less and taller than wide. If the dimensions aren't known, length decides.
+
+    Returns None when it can't tell yet: while YouTube is still processing an upload
+    it reports the duration as 0 ('P0D') and no dimensions, for long videos too.
+    """
+    status = item.get("status", {}).get("uploadStatus")
     seconds = parse_duration(item.get("contentDetails", {}).get("duration"))
-    if seconds is None or seconds > SHORT_MAX_SECONDS:
+    if not seconds or status == "uploaded":
+        return None
+    if seconds > SHORT_MAX_SECONDS:
         return False
     streams = item.get("fileDetails", {}).get("videoStreams") or []
     if streams and streams[0].get("widthPixels") and streams[0].get("heightPixels"):
