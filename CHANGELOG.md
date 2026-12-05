@@ -5,6 +5,8 @@
 ### New
 - `find_duplicates.py`: read-only list of videos on the channel that are the same file uploaded
   more than once, with view counts, the copy to keep, and Studio links for the rest.
+- `playlists_override:` and `keywords_override:` on a video replace the `defaults:` list instead
+  of adding to it (`[]` means none). Using both forms of the same list on one video is an error.
 
 ### Fixed
 - The channel's video list could include the same video twice (the uploads list repeats some

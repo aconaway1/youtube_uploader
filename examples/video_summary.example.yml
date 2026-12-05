@@ -12,7 +12,9 @@ video_dir: "~/Library/CloudStorage/Dropbox/Video/Finals"
 
 # Optional: fields applied to every video below, so each video only needs
 # filename and title. A video's own value replaces the default, except
-# keywords: a video's own tags are added after the default tags.
+# keywords and playlists: a video's own are added after the defaults.
+# To replace those instead, use keywords_override / playlists_override
+# on the video.
 # Allowed here: description, keywords, playlists, categoryId, privacyStatus,
 # language, madeForKids.
 defaults:
@@ -74,3 +76,13 @@ videos:
   # A minimal entry (gets everything else from defaults):
   - filename: "MARTA CQ400 Five Points 20260601.mov"
     title: "MARTA CQ400 New Railcar at Five Points 20260601"
+
+  # Replacing the default lists instead of adding to them:
+  - filename: "Atlanta Streetcar 20260601.mov"
+    title: "Atlanta Streetcar on Auburn Avenue 20260601"
+    keywords_override: "Atlanta Streetcar, MARTA, transit"
+                                     # Used instead of the default keywords
+    playlists_override: ["MARTA"]    # Only this playlist, not the defaults.
+                                     # [] = no playlists at all. A video can't have
+                                     # both playlists and playlists_override (same
+                                     # for keywords)

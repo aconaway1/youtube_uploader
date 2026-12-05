@@ -684,7 +684,7 @@ def test_log_hit_without_channel_check_still_skips(workdir, capsys):
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples")
 UPLOADER_KEYS = {"filename", "title", "description", "keywords", "categoryId", "privacyStatus",
                  "publishAt", "recordingDate", "madeForKids", "language", "thumbnail",
-                 "skipSchedule", "playlists"}
+                 "skipSchedule", "playlists", "keywords_override", "playlists_override"}
 UPDATER_KEYS = {"url", "title", "description", "keywords", "categoryId", "language",
                 "privacyStatus", "publishAt", "recordingDate", "madeForKids", "thumbnail",
                 "playlists"}
@@ -693,7 +693,7 @@ UPDATER_KEYS = {"url", "title", "description", "keywords", "categoryId", "langua
 def _keys_in_example(path):
     import re
     text = open(path).read()
-    return set(re.findall(r"^\s+(?:- |# )?([A-Za-z]+):", text, re.M))
+    return set(re.findall(r"^\s+(?:- |# )?([A-Za-z_]+):", text, re.M))
 
 
 def test_uploader_example_shows_every_field_and_is_valid():
@@ -723,8 +723,8 @@ def test_code_reads_no_undocumented_keys():
     import re
     for script, keys in (("uploader.py", UPLOADER_KEYS), ("updater.py", UPDATER_KEYS)):
         src = open(os.path.join(os.path.dirname(EXAMPLES), script)).read()
-        used = set(re.findall(r'vid(?:\.get\(|\[)"([A-Za-z]+)"', src))
-        used |= set(re.findall(r'"([A-Za-z]+)" in vid', src))
+        used = set(re.findall(r'vid(?:\.get\(|\[)"([A-Za-z_]+)"', src))
+        used |= set(re.findall(r'"([A-Za-z_]+)" in vid', src))
         assert used <= keys, f"{script} reads {used - keys} but the example doesn't show it"
 
 
@@ -1712,3 +1712,58 @@ def test_find_duplicates_none(capsys):
     fake = FakeYouTube(existing=[{"id": "A", "title": "a", "fileSize": 1}, {"id": "B", "title": "b", "fileSize": 2}])
     assert find_duplicates.main([], youtube=fake) == 0
     assert "No videos on the channel share an identical file." in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- overriding default lists
+
+def test_override_replaces_default_lists():
+    defaults = {"keywords": "trains, Galesburg", "playlists": ["Railfan Shorts", "Galesburg"],
+                "categoryId": "19"}
+    vid = {"filename": "a.mov", "title": "A", "keywords_override": "MARTA",
+           "playlists_override": ["MARTA"]}
+    merged = uploader.apply_defaults(vid, defaults)
+    assert merged["keywords"] == "MARTA"
+    assert merged["playlists"] == ["MARTA"]
+    assert merged["categoryId"] == "19"          # other defaults still apply
+    assert "playlists_override" not in merged and "keywords_override" not in merged
+    assert "playlists_override" in vid           # caller's entry untouched
+
+
+def test_override_empty_list_means_none():
+    merged = uploader.apply_defaults({"filename": "a.mov", "playlists_override": []},
+                                     {"playlists": ["Railfan Shorts"]})
+    assert merged["playlists"] == []
+    job, problems = uploader.build_job(dict(merged, title="A"), "/nonexistent")
+    assert job["playlists"] == []
+
+
+def test_override_without_defaults():
+    merged = uploader.apply_defaults({"filename": "a.mov", "playlists_override": ["BNSF"]}, {})
+    assert merged["playlists"] == ["BNSF"]
+
+
+def test_plain_playlists_still_add_to_defaults():
+    merged = uploader.apply_defaults({"filename": "a.mov", "playlists": ["BNSF"]},
+                                     {"playlists": ["Railfan Shorts"]})
+    assert merged["playlists"] == ["Railfan Shorts", "BNSF"]
+
+
+def test_override_and_plain_together_is_an_error():
+    vid = {"filename": "a.mov", "playlists": ["A"], "playlists_override": ["B"],
+           "keywords": "x", "keywords_override": "y"}
+    problems = uploader.override_problems(vid)
+    assert len(problems) == 2
+    assert any("playlists_override" in p for p in problems)
+    assert any("keywords_override" in p for p in problems)
+
+
+def test_override_conflict_stops_the_run(workdir, capsys):
+    (workdir / "a.mov").write_bytes(b"x")
+    f = workdir / "v.yml"
+    f.write_text("defaults:\n  playlists: [Shorts]\nvideos:\n"
+                 "  - filename: a.mov\n    title: A\n    playlists: [X]\n"
+                 "    playlists_override: [Y]\n")
+    rc = uploader.main(["--vids", str(f), "--dry-run", "--no-channel-check",
+                        "--log", str(workdir / "l.json")], youtube=FakeYouTube())
+    assert rc != 0
+    assert "not both" in capsys.readouterr().out

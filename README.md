@@ -120,6 +120,9 @@ videos:
 
 A video's own value replaces the default, except `keywords` and `playlists`: the video's own are
 added after the defaults (repeats dropped). The combined tags must fit YouTube's 500-character limit.
+To replace the default list for one video instead, use `keywords_override:` or
+`playlists_override:` (an empty list, `[]`, means none). A video can't use both forms of the same
+list.
 `defaults:` can set `description`, `keywords`, `playlists`, `categoryId`, `privacyStatus`,
 `language` and `madeForKids`; the rest are per-video. A misspelled top-level setting (like `default:`) is an error.
 
@@ -209,6 +212,9 @@ stops the run, so a typo can't create a stray playlist. Each video is added righ
 and each result is recorded in `upload_log.json`. A failed add is retried on the next run without
 re-uploading, and a video is never added to the same playlist twice. Adding a playlist to an entry
 you've already uploaded adds the video on the next run. Each add costs 50 quota units.
+
+To leave one video out of the default playlists, give it `playlists_override:` instead:
+`playlists_override: ["MARTA"]` puts it only in MARTA, and `playlists_override: []` in none.
 
 **Commas:** in the bracket style, `[Galesburg, Illinois]` is two playlists. Quote names with commas
 (`["Galesburg, Illinois"]`) or use one name per line as above.

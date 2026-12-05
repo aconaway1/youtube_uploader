@@ -166,10 +166,34 @@ def check_defaults(defaults):
     return defaults, []
 
 
+# Per-video keys that replace the default list instead of adding to it.
+OVERRIDES = {"keywords_override": "keywords", "playlists_override": "playlists"}
+
+
+def override_problems(vid):
+    """Using both the adding and the replacing form of a list on one video is an error."""
+    if not isinstance(vid, dict):
+        return []
+    return [f"use {field} or {key}, not both (the first adds to the defaults, "
+            f"the second replaces them)"
+            for key, field in OVERRIDES.items() if key in vid and field in vid]
+
+
 def apply_defaults(vid, defaults):
     """The video's own fields win, except keywords and playlists: the defaults come
-    first and the video's own are added after them (duplicates dropped)."""
-    if not defaults or not isinstance(vid, dict):
+    first and the video's own are added after them (duplicates dropped).
+    keywords_override / playlists_override replace the default list instead
+    (an empty list means none)."""
+    if not isinstance(vid, dict):
+        return vid
+    if any(key in vid for key in OVERRIDES):
+        vid = dict(vid)
+        defaults = dict(defaults or {})
+        for key, field in OVERRIDES.items():
+            if key in vid:
+                vid[field] = vid.pop(key) or []
+                defaults.pop(field, None)
+    if not defaults:
         return vid
     merged = {k: v for k, v in defaults.items() if k != "keywords"}
     merged.update(vid)
@@ -451,7 +475,9 @@ def main(argv=None, youtube=None):
     finder = yt.FileFinder(video_dir)  # lists the folder tree once, only if a search is needed
     jobs, bad = [], len(sched_problems)
     for i, vid in enumerate(data["videos"], 1):
+        conflicts = override_problems(vid)
         job, problems = build_job(apply_defaults(vid, defaults), video_dir, args.min_lead, finder)
+        problems = conflicts + problems
         label = job["filename"] if job else f"entry {i}"
         for p in problems:
             print(f"ERROR {label}: {p}")
