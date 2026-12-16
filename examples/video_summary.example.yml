@@ -12,20 +12,26 @@ video_dir: "~/Library/CloudStorage/Dropbox/Video/Finals"
 
 # Optional: fields applied to every video below, so each video only needs
 # filename and title. A video's own value replaces the default, except
-# keywords and playlists: a video's own are added after the defaults.
-# To replace those instead, use keywords_override / playlists_override
-# on the video.
-# Allowed here: description, keywords, playlists, categoryId, privacyStatus,
-# language, madeForKids.
+# keywords, hashtags and playlists: a video's own are added after the
+# defaults. To replace those instead, use keywords_override /
+# hashtags_override / playlists_override on the video.
+# Allowed here: description, keywords, hashtags, playlists, categoryId,
+# privacyStatus, language, madeForKids.
 defaults:
   keywords: "trains, railfan, railroad, Galesburg"
+  hashtags: "#trains #railroad #railfan"  # added on their own line at the end of
+                                          # each description (ones already in it
+                                          # aren't repeated)
   playlists: ["Railfan Shorts"]   # added to each video's own playlists
   categoryId: "19"
   language: "en"
 
 # Optional: schedule the videos below one per day. Each video without its own
-# publishAt gets the next day that has no Short already scheduled on the
-# channel (long-form videos don't block a day). Start defaults to tomorrow.
+# publishAt gets an open day: no Short already scheduled on the channel
+# (long-form videos don't block a day), and no Short from the same shoot on
+# the day before or after. The shoot is recordingDate, else the YYYYMMDD in
+# the file name or title. Newest shoot goes first. A day nothing fits is left
+# open for a later upload. Start defaults to tomorrow.
 # Delete this block to upload everything as given.
 schedule:
   time: "13:00"                    # local time each video goes public
@@ -34,6 +40,7 @@ schedule:
     - 2026-11-26                   #   a date (Thanksgiving)
     - 2026-12-25
     - Sunday                       #   or a weekday name, for every week
+  rotate: true                     # optional; false = YAML order, back to back
 
 videos:
   - filename: "BNSF 674 yard job 20260520.mov"   # REQUIRED. Just the name: found in video_dir or
@@ -56,6 +63,8 @@ videos:
     keywords: "BNSF 674, warbonnet, Santa Fe, Galesburg, yard job"
                                      # Tags, comma-separated (a YAML list also works).
                                      # 500 characters total
+    hashtags: "#bnsf"                # Added after the default hashtags; leave off the
+                                     # ones already in the description
     playlists: ["BNSF", "Galesburg"] # Playlist names as shown on your channel (or playlist IDs).
                                      # A name that isn't on the channel stops the run before
                                      # anything uploads. 50 quota units per playlist add
@@ -82,6 +91,7 @@ videos:
     title: "Atlanta Streetcar on Auburn Avenue 20260601"
     keywords_override: "Atlanta Streetcar, MARTA, transit"
                                      # Used instead of the default keywords
+    hashtags_override: "#transit #streetcar"  # Instead of the default hashtags
     playlists_override: ["MARTA"]    # Only this playlist, not the defaults.
                                      # [] = no playlists at all. A video can't have
                                      # both playlists and playlists_override (same

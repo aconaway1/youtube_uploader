@@ -684,7 +684,8 @@ def test_log_hit_without_channel_check_still_skips(workdir, capsys):
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples")
 UPLOADER_KEYS = {"filename", "title", "description", "keywords", "categoryId", "privacyStatus",
                  "publishAt", "recordingDate", "madeForKids", "language", "thumbnail",
-                 "skipSchedule", "playlists", "keywords_override", "playlists_override"}
+                 "skipSchedule", "playlists", "keywords_override", "playlists_override",
+                 "hashtags", "hashtags_override"}
 UPDATER_KEYS = {"url", "title", "description", "keywords", "categoryId", "language",
                 "privacyStatus", "publishAt", "recordingDate", "madeForKids", "thumbnail",
                 "playlists"}
@@ -1032,7 +1033,8 @@ def day_at(days_from_today, hhmm="13:00"):
 def test_parse_schedule():
     tomorrow = datetime.date.today() + datetime.timedelta(days=1)
     assert uploader.parse_schedule({"time": "13:00"})[0] == \
-        {"time": datetime.time(13, 0), "start": tomorrow, "skip_dates": set(), "skip_weekdays": set()}
+        {"time": datetime.time(13, 0), "start": tomorrow, "skip_dates": set(), "skip_weekdays": set(),
+         "rotate": True}
     # unquoted 13:00 in YAML arrives as 780
     import yaml
     cfg = yaml.safe_load("time: 13:00\nstart: 2027-01-05\n")
@@ -1767,3 +1769,125 @@ def test_override_conflict_stops_the_run(workdir, capsys):
                         "--log", str(workdir / "l.json")], youtube=FakeYouTube())
     assert rc != 0
     assert "not both" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- rotating shoots
+
+JUN27, NOV27 = datetime.date(2026, 6, 27), datetime.date(2026, 11, 27)
+
+
+def _job(name, shoot):
+    return {"filename": name, "shoot": shoot, "own_publish_at": False, "skip_schedule": False,
+            "body": {"snippet": {"title": name}, "status": {}}}
+
+
+def _days(plan):
+    """plan -> [(day offset from tomorrow, filename or 'GAP'/'taken')]"""
+    start = day_at(1).date()
+    out = []
+    for d, job, note in plan:
+        what = job["filename"] if job else ("GAP" if note is uploader.GAP else "taken")
+        out.append(((d - start).days, what))
+    return out
+
+
+def test_rotation_keeps_one_shoot_off_neighboring_days():
+    sched = uploader.parse_schedule({"time": "07:15"})[0]
+    jobs = [_job("s1", JUN27), _job("s2", JUN27), _job("s3", JUN27), _job("t1", NOV27)]
+    plan = uploader.assign_slots(jobs, sched, [], 15)
+    # Newest shoot first, then the Jun 27 ones apart, with open days between.
+    assert _days(plan) == [(0, "t1"), (1, "s1"), (2, "GAP"), (3, "s2"), (4, "GAP"), (5, "s3")]
+
+
+def test_rotation_reads_neighbors_on_the_channel():
+    sched = uploader.parse_schedule({"time": "07:15"})[0]
+    channel = [
+        # Went public yesterday (the day before the start), same shoot.
+        {"id": "Y", "title": "Yesterday 20260627", "isShort": True, "privacyStatus": "public",
+         "publishedAt": day_at(0).isoformat(), "shootDate": JUN27},
+        # Already scheduled on day 2, same shoot.
+        {"id": "S", "title": "Scheduled", "isShort": True, "shootDate": JUN27,
+         "publishAt": day_at(3).isoformat()},
+    ]
+    jobs = [_job("s1", JUN27), _job("u1", None)]
+    plan = uploader.assign_slots(jobs, sched, channel, 15)
+    # Day 0 can't be Jun 27 (yesterday was), so the undated one goes first;
+    # day 1 can't be either (day 2 is Jun 27); day 2 is taken; day 3 can't; day 4 can.
+    assert _days(plan) == [(0, "u1"), (1, "GAP"), (2, "taken"), (3, "GAP"), (4, "s1")]
+
+
+def test_rotation_off_fills_back_to_back_in_yaml_order():
+    sched = uploader.parse_schedule({"time": "07:15", "rotate": False})[0]
+    jobs = [_job("s1", JUN27), _job("s2", JUN27), _job("t1", NOV27)]
+    plan = uploader.assign_slots(jobs, sched, [], 15)
+    assert _days(plan) == [(0, "s1"), (1, "s2"), (2, "t1")]
+
+
+def test_rotation_must_be_true_or_false():
+    _, problems = uploader.parse_schedule({"time": "07:15", "rotate": "yes"})
+    assert any("rotate" in p for p in problems)
+
+
+def test_own_publish_at_counts_as_a_neighbor():
+    sched = uploader.parse_schedule({"time": "07:15"})[0]
+    fixed = _job("fixed", JUN27)
+    fixed["own_publish_at"] = True
+    fixed["body"]["status"]["publishAt"] = day_at(1).isoformat()
+    plan = uploader.assign_slots([fixed, _job("s1", JUN27)], sched, [], 15)
+    assert _days(plan) == [(0, "taken"), (1, "GAP"), (2, "s1")]
+
+
+def test_job_shoot_date_sources(workdir):
+    (workdir / "A5 Arrives 20260627.mov").write_bytes(b"x")
+    (workdir / "plain.mov").write_bytes(b"x")
+    job, _ = uploader.build_job({"filename": "A5 Arrives 20260627.mov", "title": "T"}, str(workdir))
+    assert job["shoot"] == JUN27                                   # file name stamp
+    job, _ = uploader.build_job({"filename": "plain.mov", "title": "Thing 20261127"}, str(workdir))
+    assert job["shoot"] == NOV27                                   # title stamp
+    job, _ = uploader.build_job({"filename": "A5 Arrives 20260627.mov", "title": "T",
+                                 "recordingDate": "2026-11-27"}, str(workdir))
+    assert job["shoot"] == NOV27                                   # recordingDate wins
+    job, _ = uploader.build_job({"filename": "plain.mov", "title": "T"}, str(workdir))
+    assert job["shoot"] is None
+
+
+def test_shoot_date_helpers():
+    assert yt.shoot_date("2026-06-27T00:00:00Z", "x") == JUN27
+    assert yt.shoot_date(None, "BNSF Power Move! 20260627 #GBB") == JUN27
+    assert yt.shoot_date("", "no stamp", "nor here") is None
+    assert yt.date_stamp("bad 20261340 then 20261127") == NOV27   # skips a non-date
+    assert yt.date_stamp("id 1202606270") is None                  # part of a longer number
+
+
+# ---------------------------------------------------------------- hashtags
+
+def test_parse_hashtags_forms():
+    assert yt.parse_hashtags("#trains #railroad") == ["#trains", "#railroad"]
+    assert yt.parse_hashtags("trains, railroad") == ["#trains", "#railroad"]
+    assert yt.parse_hashtags(["#trains", "Trains", "bnsf"]) == ["#trains", "#bnsf"]
+    assert yt.parse_hashtags(None) == []
+    with pytest.raises(ValueError):
+        yt.parse_hashtags(["two words"])
+
+
+def test_hashtags_append_without_repeats(workdir):
+    (workdir / "a.mov").write_bytes(b"x")
+    defaults = {"hashtags": "#trains #railroad #railfan"}
+    vid = {"filename": "a.mov", "title": "A", "hashtags": "#amtrak #Trains",
+           "description": "From Galesburg Railroad Days\n\n#GBB #railroad"}
+    job, problems = uploader.build_job(uploader.apply_defaults(vid, defaults), str(workdir))
+    assert problems == []
+    assert job["body"]["snippet"]["description"] == (
+        "From Galesburg Railroad Days\n\n#GBB #railroad\n\n#trains #railfan #amtrak")
+
+
+def test_hashtags_override_and_empty_description(workdir):
+    (workdir / "a.mov").write_bytes(b"x")
+    vid = {"filename": "a.mov", "title": "A", "hashtags_override": "#transit"}
+    job, _ = uploader.build_job(uploader.apply_defaults(vid, {"hashtags": "#trains"}), str(workdir))
+    assert job["body"]["snippet"]["description"] == "#transit"
+
+
+def test_bad_hashtag_in_defaults_is_an_error():
+    _, problems = uploader.check_defaults({"hashtags": ["two words"]})
+    assert problems and "hashtags" in problems[0]

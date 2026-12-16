@@ -120,10 +120,23 @@ videos:
 
 A video's own value replaces the default, except `keywords` and `playlists`: the video's own are
 added after the defaults (repeats dropped). The combined tags must fit YouTube's 500-character limit.
-To replace the default list for one video instead, use `keywords_override:` or
-`playlists_override:` (an empty list, `[]`, means none). A video can't use both forms of the same
-list.
-`defaults:` can set `description`, `keywords`, `playlists`, `categoryId`, `privacyStatus`,
+To replace the default list for one video instead, use `keywords_override:`,
+`hashtags_override:` or `playlists_override:` (an empty list, `[]`, means none). A video can't use
+both forms of the same list.
+
+**Hashtags.** `hashtags:` (in `defaults:` or on a video) go on their own line at the end of the
+description. Ones the description already has aren't repeated. `trains`, `#trains`, a list, or
+`"#trains #railroad"` all work:
+
+```yaml
+defaults:
+  hashtags: "#trains #railroad #railfan"
+videos:
+  - filename: "A5 Arrives 20260627.mov"
+    title: "..."
+    hashtags: "#amtrak"      # description ends with: #trains #railroad #railfan #amtrak
+```
+`defaults:` can set `description`, `keywords`, `hashtags`, `playlists`, `categoryId`, `privacyStatus`,
 `language` and `madeForKids`; the rest are per-video. A misspelled top-level setting (like `default:`) is an error.
 
 Then:
@@ -260,8 +273,23 @@ schedule:
 They show as `(skipped: in schedule.skip)` in the plan, and `upcoming.py` marks them "skipped"
 (it reads `skip:` from `video_summary.yml`, or the file given with `--vids`).
 
+**Rotating shoots.** Two Shorts from the same shoot never go on neighboring days. The shoot is the
+video's `recordingDate`, or else the YYYYMMDD stamp in its file name or title; for Shorts already on
+the channel, their recording date or title stamp. Each open day gets the newest shoot that isn't on
+the day before or after, then YAML order within a shoot. When everything left is from the shoot
+next door, the day is **left open** for a manual upload or the next batch:
+
+```
+  Wed Dec 09  A5 Arrives 20260627.mov: "Phase VII AMTK 79 Leads ..."  [shot Jun 27]
+  Thu Dec 10  (left open: the rest are from the same shoot as a neighboring day)
+  Fri Dec 11  Close up of 537 20260627.mov: "Santa Fe 537 ..."  [shot Jun 27]
+```
+
+A video with no recording date or stamp can go on any day. `rotate: false` under `schedule:` turns
+this off and fills days in YAML order, back to back.
+
 A video with its own `publishAt` keeps it (and claims that day), even on a skip day, with a note;
-`skipSchedule: true` leaves a video out of the schedule. Days are assigned in YAML order. Run `--dry-run` first to see the plan.
+`skipSchedule: true` leaves a video out of the schedule. Run `--dry-run` first to see the plan.
 To move something later, change its `publishAt` with the updater.
 
 ## What's scheduled: upcoming.py

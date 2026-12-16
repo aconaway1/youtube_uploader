@@ -74,6 +74,10 @@ def build_job(vid, video_dir, min_lead=yt.DEFAULT_MIN_LEAD_MINUTES, finder=None)
     yt.check_text("title", title, problems, max_chars=yt.MAX_TITLE_CHARS)
 
     description = str(vid.get("description") or "").rstrip()
+    try:
+        description = yt.add_hashtags(description, yt.parse_hashtags(vid.get("hashtags")))
+    except ValueError as e:
+        problems.append(str(e))
     yt.check_text("description", description, problems, max_bytes=yt.MAX_DESCRIPTION_BYTES)
 
     tags = yt.parse_tags(vid.get("keywords"))
@@ -134,7 +138,9 @@ def build_job(vid, video_dir, min_lead=yt.DEFAULT_MIN_LEAD_MINUTES, finder=None)
             else:
                 yt.check_thumbnail(thumbnail, problems)
 
+    shoot = yt.shoot_date(body.get("recordingDetails", {}).get("recordingDate"), filename, title)
     return {"path": path, "filename": str(filename), "body": body, "thumbnail": thumbnail,
+            "shoot": shoot,
             "too_soon": too_soon, "time_problem": time_problem, "may_move_schedule": False,
             "own_publish_at": bool(vid.get("publishAt")),
             "skip_schedule": bool(vid.get("skipSchedule")),
@@ -151,8 +157,8 @@ def build_job(vid, video_dir, min_lead=yt.DEFAULT_MIN_LEAD_MINUTES, finder=None)
 
 # Fields a `defaults:` block may set. filename, title, publishAt, recordingDate,
 # thumbnail and skipSchedule are per-video only.
-DEFAULTABLE = ("description", "keywords", "playlists", "categoryId", "privacyStatus", "language",
-               "madeForKids")
+DEFAULTABLE = ("description", "keywords", "hashtags", "playlists", "categoryId", "privacyStatus",
+               "language", "madeForKids")
 
 
 def check_defaults(defaults):
@@ -163,11 +169,16 @@ def check_defaults(defaults):
     unknown = sorted(set(defaults) - set(DEFAULTABLE))
     if unknown:
         return {}, [f"defaults: can't set {', '.join(unknown)} (only {', '.join(DEFAULTABLE)})"]
+    try:
+        yt.parse_hashtags(defaults.get("hashtags"))
+    except ValueError as e:
+        return {}, [f"defaults: {e}"]
     return defaults, []
 
 
 # Per-video keys that replace the default list instead of adding to it.
-OVERRIDES = {"keywords_override": "keywords", "playlists_override": "playlists"}
+OVERRIDES = {"keywords_override": "keywords", "playlists_override": "playlists",
+             "hashtags_override": "hashtags"}
 
 
 def override_problems(vid):
@@ -195,7 +206,7 @@ def apply_defaults(vid, defaults):
                 defaults.pop(field, None)
     if not defaults:
         return vid
-    merged = {k: v for k, v in defaults.items() if k != "keywords"}
+    merged = {k: v for k, v in defaults.items() if k not in ("keywords", "hashtags")}
     merged.update(vid)
     if "keywords" in defaults:
         tags, seen = [], set()
@@ -204,6 +215,12 @@ def apply_defaults(vid, defaults):
                 seen.add(t.casefold())
                 tags.append(t)
         merged["keywords"] = tags
+    if "hashtags" in defaults:
+        try:
+            merged["hashtags"] = yt.parse_hashtags(defaults["hashtags"]) + \
+                yt.parse_hashtags(vid.get("hashtags"))  # repeats dropped when applied
+        except ValueError:
+            pass  # build_job reports it from the video's own value or check_defaults
     if "playlists" in defaults:
         names, seen = [], set()
         for n in yt.as_name_list(defaults["playlists"]) + yt.as_name_list(vid.get("playlists")):
@@ -278,73 +295,120 @@ def parse_schedule(cfg, today=None):
     problems += skip_problems
     if len(skip_weekdays) == 7:
         problems.append("schedule: skip lists every day of the week, so nothing could be scheduled")
-    unknown = set(cfg) - {"time", "start", "skip"}
+    unknown = set(cfg) - {"time", "start", "skip", "rotate"}
     if unknown:
         problems.append(f"schedule: unknown setting(s) {', '.join(sorted(unknown))} "
-                        "(only time, start and skip)")
+                        "(only time, start, skip and rotate)")
+    rotate = cfg.get("rotate", True)
+    if not isinstance(rotate, bool):
+        problems.append(f"schedule: rotate must be true or false (got {rotate!r})")
     if problems:
         return None, problems
     return {"time": when, "start": start, "skip_dates": skip_dates,
-            "skip_weekdays": skip_weekdays}, []
+            "skip_weekdays": skip_weekdays, "rotate": rotate}, []
 
 
 def assign_slots(jobs, sched, channel, min_lead, now=None):
-    """Give each job without its own publishAt the next day with no Short scheduled.
+    """Give each job without its own publishAt an open day, keeping Shorts from the
+    same shoot off neighboring days.
 
     Days with a Short already scheduled or already published on the channel, a
     publishAt given in this batch, or listed in schedule.skip are passed over.
-    Returns [(date, job or None, taken_title or None)] for the printout, from the
-    start date through the last assigned day; (date, None, None) is a skip day.
+    With rotation on (the default), a day is filled only by a job whose shoot date
+    (recordingDate, else the YYYYMMDD stamp in the file name or title) differs from
+    the Shorts on the days before and after it. Among those, the newest shoot goes
+    first, then YAML order. A day no job fits is left open for a later upload.
+
+    Returns [(date, job or None, note)] for the printout, from the start date
+    through the last assigned day. note is the taken title, None for a skip day,
+    or GAP for a day left open.
     """
     now = now or datetime.datetime.now().astimezone()
-    taken = {}
+    rotate = sched.get("rotate", True)
+    taken, shoot = {}, {}
+
+    def hold(day, title, shoot_day):
+        taken.setdefault(day, title)
+        if shoot_day and day not in shoot:
+            shoot[day] = shoot_day
+
     for v in yt.scheduled_videos(channel, now):
         if v.get("isShort"):
-            taken.setdefault(yt.local_date(v["publishAt"]), v["title"])
-    # A day where a Short already went public is taken too (e.g. today).
-    for v in yt.published_between(channel, sched["start"], datetime.date.max):
+            hold(yt.local_date(v["publishAt"]), v["title"], v.get("shootDate"))
+    # A day where a Short already went public is taken too (e.g. today). The day
+    # before the start is read only for its shoot date.
+    day_before = sched["start"] - datetime.timedelta(days=1)
+    for v in yt.published_between(channel, day_before, datetime.date.max):
         if v.get("isShort"):
-            taken.setdefault(yt.local_date(v["publishedAt"]), v["title"] + " (published)")
+            d = yt.local_date(v["publishedAt"])
+            if d == day_before:
+                shoot.setdefault(d, v.get("shootDate"))
+            else:
+                hold(d, v["title"] + " (published)", v.get("shootDate"))
     for job in jobs:
         if job["own_publish_at"]:
-            taken.setdefault(yt.local_date(job["body"]["status"]["publishAt"]),
-                             job["body"]["snippet"]["title"])
+            hold(yt.local_date(job["body"]["status"]["publishAt"]),
+                 job["body"]["snippet"]["title"], job.get("shoot"))
 
+    def fits(job, day):
+        s = job.get("shoot")
+        if not rotate or s is None:
+            return True
+        one = datetime.timedelta(days=1)
+        return shoot.get(day - one) != s and shoot.get(day + one) != s
+
+    def priority(job):
+        s = job.get("shoot")
+        if not rotate:
+            return 0  # YAML order only
+        return -(s.toordinal() if s else 0)  # newest shoot first; undated last
+
+    pending = [j for j in jobs if not (j["own_publish_at"] or j["skip_schedule"])]
+    order = {id(j): n for n, j in enumerate(pending)}
     plan, day = [], sched["start"]
     earliest = now + datetime.timedelta(minutes=min_lead)
-    for job in jobs:
-        if job["own_publish_at"] or job["skip_schedule"]:
-            continue
-        while True:
-            when = datetime.datetime.combine(day, sched["time"]).astimezone()
-            if is_skipped(day, sched):
-                if when >= earliest:
-                    plan.append((day, None, None))
-            elif day in taken:
-                plan.append((day, None, taken[day]))
-            elif when >= earliest:
-                break
-            day += datetime.timedelta(days=1)
-        job["body"]["status"]["publishAt"] = when.isoformat()
-        job["body"]["status"]["privacyStatus"] = "private"
-        taken[day] = job["body"]["snippet"]["title"]
-        plan.append((day, job, None))
+    gaps = []
+    while pending:
+        when = datetime.datetime.combine(day, sched["time"]).astimezone()
+        if is_skipped(day, sched):
+            if when >= earliest:
+                gaps.append((day, None, None))
+        elif day in taken:
+            gaps.append((day, None, taken[day]))
+        elif when >= earliest:
+            fitting = [j for j in pending if fits(j, day)]
+            if fitting:
+                job = min(fitting, key=lambda j: (priority(j), order[id(j)]))
+                pending.remove(job)
+                job["body"]["status"]["publishAt"] = when.isoformat()
+                job["body"]["status"]["privacyStatus"] = "private"
+                hold(day, job["body"]["snippet"]["title"], job.get("shoot"))
+                plan += gaps + [(day, job, None)]
+                gaps = []
+            else:
+                gaps.append((day, None, GAP))
         day += datetime.timedelta(days=1)
     return plan
+
+
+GAP = object()  # assign_slots note: a day left open to keep one shoot off neighboring days
 
 
 def print_plan(plan, sched):
     n = sum(1 for _, job, _ in plan if job)
     t = datetime.datetime.combine(datetime.date.today(), sched["time"]).strftime("%I:%M %p").lstrip("0")
     print(f"\nScheduling {n} video{'s' if n != 1 else ''}, one per open day at {t}:")
-    for day, job, taken_title in plan:
+    for day, job, note in plan:
         label = day.strftime("%a %b %d").replace(" 0", " ")
         if job:
-            print(f"  {label}  {job['filename']}: \"{job['body']['snippet']['title']}\"")
-        elif taken_title is None:
+            shoot = f"  [shot {job['shoot']:%b %d}]" if job.get("shoot") else ""
+            print(f"  {label}  {job['filename']}: \"{job['body']['snippet']['title']}\"{shoot}")
+        elif note is GAP:
+            print(f"  {label}  (left open: the rest are from the same shoot as a neighboring day)")
+        elif note is None:
             print(f"  {label}  (skipped: in schedule.skip)")
         else:
-            print(f"  {label}  (taken: \"{taken_title}\")")
+            print(f"  {label}  (taken: \"{note}\")")
     print()
 
 

@@ -321,6 +321,49 @@ def parse_recording_date(value):
     return f"{d.isoformat()}T00:00:00Z"
 
 
+STAMP_RE = re.compile(r"(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)")
+
+
+def date_stamp(*texts):
+    """The first YYYYMMDD stamp (a real date) found in any of the texts, or None."""
+    for text in texts:
+        for m in STAMP_RE.finditer(str(text or "")):
+            try:
+                return datetime.date(*(int(g) for g in m.groups()))
+            except ValueError:
+                continue
+    return None
+
+
+def parse_hashtags(value):
+    """'#trains #railroad', 'trains, railroad' or a YAML list -> ['#trains', '#railroad'].
+    Raises ValueError for one that isn't a single word."""
+    if value is None or value == "":
+        return []
+    items = value if isinstance(value, list) else re.split(r"[\s,]+", str(value))
+    out, seen = [], set()
+    for item in items:
+        tag = str(item).strip()
+        if not tag:
+            continue
+        tag = "#" + tag.lstrip("#")
+        if not re.fullmatch(r"#\w+", tag):
+            raise ValueError(f"hashtags must be single words like #trains (got {item!r})")
+        if tag.casefold() not in seen:
+            seen.add(tag.casefold())
+            out.append(tag)
+    return out
+
+
+def add_hashtags(description, hashtags):
+    """Append the hashtags the description doesn't already have, on their own line."""
+    have = {h.casefold() for h in re.findall(r"#\w+", description)}
+    extra = [h for h in hashtags if h.casefold() not in have]
+    if not extra:
+        return description
+    return (description + "\n\n" if description else "") + " ".join(extra)
+
+
 def check_text(field, text, problems, max_chars=None, max_bytes=None):
     if "<" in text or ">" in text:
         problems.append(f"{field} can't contain < or >")
@@ -527,7 +570,7 @@ def channel_videos(youtube):
     live = []
     for i in range(0, len(videos), 50):
         chunk = videos[i:i + 50]
-        resp = youtube.videos().list(part="snippet,fileDetails,status,contentDetails",
+        resp = youtube.videos().list(part="snippet,fileDetails,status,contentDetails,recordingDetails",
                                      id=",".join(v["id"] for v in chunk)).execute()
         details = {it["id"]: it for it in resp.get("items", [])}
         for v in chunk:
@@ -545,6 +588,9 @@ def channel_videos(youtube):
             except (TypeError, ValueError):
                 v["fileSize"] = None
             v["isShort"] = looks_like_short(item)
+            # The shoot date: the recording date if one was set, else the title's YYYYMMDD stamp.
+            v["shootDate"] = shoot_date(item.get("recordingDetails", {}).get("recordingDate"),
+                                        v["title"])
             v["privacyStatus"] = status.get("privacyStatus", "")
             v["publishAt"] = status.get("publishAt") if status.get("privacyStatus") == "private" else None
             # For a public video, snippet.publishedAt is when it went public (not when it
@@ -553,6 +599,17 @@ def channel_videos(youtube):
                                 if status.get("privacyStatus") == "public" else None)
             live.append(v)
     return live
+
+
+def shoot_date(recording_date, *texts):
+    """recordingDetails.recordingDate ('2026-06-27T00:00:00Z') if set, else a YYYYMMDD
+    stamp in the texts (file name, title), else None."""
+    if recording_date:
+        try:
+            return datetime.date.fromisoformat(str(recording_date)[:10])
+        except ValueError:
+            pass
+    return date_stamp(*texts)
 
 
 def scheduled_videos(videos, now=None):

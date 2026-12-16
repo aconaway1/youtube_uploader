@@ -5,6 +5,12 @@
 ### New
 - `find_duplicates.py`: read-only list of videos on the channel that are the same file uploaded
   more than once, with view counts, the copy to keep, and Studio links for the rest.
+- Scheduling rotates shoots: two Shorts from the same shoot (recordingDate, else the YYYYMMDD
+  stamp in the file name or title) never go on neighboring days, counting Shorts already on the
+  channel. The newest shoot goes first; a day nothing fits is left open for a later upload.
+  `schedule: {rotate: false}` turns it off.
+- `hashtags:` (in `defaults:` or per video, plus `hashtags_override:`) are added on their own line
+  at the end of the description, skipping ones it already has.
 - `playlists_override:` and `keywords_override:` on a video replace the `defaults:` list instead
   of adding to it (`[]` means none). Using both forms of the same list on one video is an error.
 
