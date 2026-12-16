@@ -12,6 +12,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 
 from googleapiclient.errors import HttpError
@@ -179,6 +180,13 @@ def check_defaults(defaults):
 # Per-video keys that replace the default list instead of adding to it.
 OVERRIDES = {"keywords_override": "keywords", "playlists_override": "playlists",
              "hashtags_override": "hashtags"}
+
+
+def is_unfinished(vid):
+    """An entry add_approved.py added whose title or description still says TODO."""
+    if not isinstance(vid, dict):
+        return False
+    return any(re.search(r"\bTODO\b", str(vid.get(k) or "")) for k in ("title", "description"))
 
 
 def override_problems(vid):
@@ -538,7 +546,12 @@ def main(argv=None, youtube=None):
 
     finder = yt.FileFinder(video_dir)  # lists the folder tree once, only if a search is needed
     jobs, bad = [], len(sched_problems)
+    not_ready = 0
     for i, vid in enumerate(data["videos"], 1):
+        if is_unfinished(vid):
+            not_ready += 1
+            print(f"NOT READY {vid.get('filename')}: title or description still says TODO; skipped")
+            continue
         conflicts = override_problems(vid)
         job, problems = build_job(apply_defaults(vid, defaults), video_dir, args.min_lead, finder)
         problems = conflicts + problems
@@ -688,6 +701,7 @@ def main(argv=None, youtube=None):
             if job["playlist_targets"]:
                 print("     playlists: " + ", ".join(f"\"{t['title']}\"" for t in job["playlist_targets"]))
         print(f"\nDry run: {len(todo)} to upload, {dupes_skipped} duplicate(s) skipped, "
+              + (f"{not_ready} not ready (TODO), " if not_ready else "") +
               f"{len(thumbs)} thumbnail retr{'y' if len(thumbs) == 1 else 'ies'}, "
               f"{len(retries)} playlist retr{'y' if len(retries) == 1 else 'ies'}, nothing sent.")
         return 0

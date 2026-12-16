@@ -5,6 +5,9 @@
 ### New
 - `find_duplicates.py`: read-only list of videos on the channel that are the same file uploaded
   more than once, with view counts, the copy to keep, and Studio links for the rest.
+- `add_approved.py`: adds an entry with TODO title and description to `video_summary.yml` for each
+  video tagged Approved for Publishing that isn't listed, uploaded or tagged Published. The
+  uploader skips entries that still say TODO.
 - Scheduling rotates shoots: two Shorts from the same shoot (recordingDate, else the YYYYMMDD
   stamp in the file name or title) never go on neighboring days, counting Shorts already on the
   channel. The newest shoot goes first; a day nothing fits is left open for a later upload.

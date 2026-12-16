@@ -19,3 +19,6 @@ vids/
 
 # Personal settings (copy from examples/settings.example.yml)
 settings.yml
+
+# Backups add_approved.py makes before editing your YAML
+*.bak

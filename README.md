@@ -19,6 +19,8 @@ Three scripts that share one sign-in, plus one that never touches YouTube:
 - `upcoming.py` shows what's scheduled to go public, day by day, and which days are open.
 - `find_duplicates.py` lists videos already on the channel that are the same file uploaded twice.
 - `mark_published.py` (macOS) tags uploaded files in Finder. It only reads the upload log.
+- `add_approved.py` (macOS) adds videos tagged Approved for Publishing to the YAML, ready for
+  you to fill in titles and descriptions.
 
 # Setup
 
@@ -231,6 +233,36 @@ To leave one video out of the default playlists, give it `playlists_override:` i
 
 **Commas:** in the bracket style, `[Galesburg, Illinois]` is two playlists. Quote names with commas
 (`["Galesburg, Illinois"]`) or use one name per line as above.
+
+## Adding approved videos: add_approved.py
+
+Instead of typing entries, let the Finder tag fill in the list:
+
+```
+python add_approved.py --dry-run    # what would be added
+python add_approved.py              # add them to video_summary.yml
+```
+
+It finds video files under `video_dir` tagged **Approved for Publishing** (the `approved` tag in
+`settings.yml`) and adds an entry for each one that isn't already in the YAML, in the upload log,
+or tagged Published:
+
+```yaml
+  - filename: "A5 Arrives 20260627.mov"
+    title: "TODO"
+    description: |
+      TODO
+
+      Record Date: 2026-06-27
+    recordingDate: 2026-06-27
+    # hashtags: "#amtrak"
+```
+
+Fill in the titles and descriptions (search for `TODO`). The uploader skips any entry whose title
+or description still says TODO (`NOT READY` in its output), so you can upload the finished ones and
+leave the rest. The YAML is edited as text, so your comments and layout stay; the previous version
+is saved as `video_summary.yml.bak`. It uses Spotlight to find the tag, and reads each file's tags
+directly if Spotlight isn't available. Nothing is sent to YouTube.
 
 ## Scheduling a week of Shorts
 
